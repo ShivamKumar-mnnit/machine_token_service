@@ -1,0 +1,18 @@
+# MongoDB URI is supplied by EmbeddedMongo (@DynamicPropertySource), never by .env.
+app:
+  issuer: http://localhost:8080
+  jwt:
+    private-key: ""
+  otp:
+    secret: test-otp-secret-0123456789
+    resend-cooldown: 0s
+  mail:
+    mode: log
+  oauth:
+    frontend-redirect-url: http://localhost:3000/auth/callback
+    google:
+      client-id: ""
+      client-secret: ""
+    github:
+      client-id: ""
+      client-secret: ""

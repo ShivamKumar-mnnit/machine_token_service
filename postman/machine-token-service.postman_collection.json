@@ -1,0 +1,2865 @@
+{
+  "info": {
+    "name": "Anobyt Machine Token Service",
+    "description": "# Anobyt Machine Token Service – Frontend Integration\n\nBase URL: `{{baseUrl}}` (local: `http://localhost:8080`). All bodies are JSON.\n\n## Tokens\nEvery successful login returns:\n```json\n{ \"accessToken\": \"...\", \"tokenType\": \"Bearer\", \"expiresIn\": 900, \"refreshToken\": \"...\", \"refreshExpiresIn\": 2592000, \"user\": { ... } }\n```\n- **accessToken** – send on every API call as `Authorization: <accessToken>` (`Bearer <accessToken>` also works). Valid **15 min**.\n- **refreshToken** – store securely; when an API returns **401**, call **Refresh tokens** once, then retry. Valid **30 days**, and it is **rotated**: every refresh returns a NEW refreshToken – always replace the stored one. Re-using an old refresh token logs the user out of that session.\n- If refresh also returns 401 → send the user to the login screen.\n\n## Errors\nEvery error has the same shape – switch on `error` (stable code), show `message` to the user:\n```json\n{ \"timestamp\": \"...\", \"status\": 400, \"error\": \"INVALID_OTP\", \"message\": \"The code is invalid or has expired\", \"path\": \"...\", \"fieldErrors\": { \"password\": \"...\" } }\n```\n`fieldErrors` is present only for `VALIDATION_FAILED` (key = field name, value = message to show under that input).\n\n## Screens → requests\n| Screen | Requests |\n|---|---|\n| Sign up | Signup → (enter OTP) Verify signup OTP · \"Resend code\" → Resend signup OTP |\n| Login – step 1 (email) | frontend only, then user picks a method |\n| Login – \"Continue with password\" | Login with password |\n| Login – \"Login with email OTP\" | Request login OTP → Verify login OTP |\n| Forgot password | Forgot password → Verify reset OTP → Reset password |\n| \"Continue with Google / GitHub\" buttons | Authorize (browser redirect) → callback page → Exchange login code |\n| Account settings → \"Connect Google / GitHub\" | Link provider |\n| Logout / Logout everywhere | Logout · Logout all devices |\n\n## Rules to reflect in the UI\n- **OTP**: 6 digits, valid **10 min**, **5 wrong attempts** then a new code is needed, **60 s** cooldown between \"resend\" clicks (429 `OTP_COOLDOWN`). Show a countdown on the resend button.\n- **Password**: 8–128 chars, at least one upper-case, lower-case, digit and special character, no leading/trailing spaces. `confirmPassword` must match.\n- **No account enumeration**: \"Request login OTP\" and \"Forgot password\" always return 202 – show \"If an account exists, we sent a code\".\n- Emails come from **Anobyt <anobyt@anobyt.in>** – tell users to check spam the first time.\n\n## Google / GitHub (OAuth) – frontend flow\n1. Button is a plain link / `window.location.href = '{{baseUrl}}/api/v1/auth/oauth2/google/authorize'` (or `github`). Not an XHR call.\n2. After the user approves, the backend redirects the browser to the **frontend callback page** (configured on the backend as `OAUTH_FRONTEND_REDIRECT_URL`: production `https://anobyt.in/auth/callback`, local `http://localhost:3000/auth/callback`) with one of:\n   - `?code=<one-time code>&provider=google` → immediately POST it to **Exchange login code for tokens** (expires in **2 min**, single use).\n   - `?status=linked&provider=github` → linking finished; refresh the profile (**Me**).\n   - `?error=<code>` → show a message:\n     | error | Meaning / what to show |\n     |---|---|\n     | `account_exists_link_required` | An account with this email exists. \"Log in with your password or email code, then connect Google/GitHub from Settings.\" |\n     | `access_denied` | User cancelled on the provider page. |\n     | `email_not_verified` | Provider email not verified (GitHub: verify at github.com/settings/emails). |\n     | `identity_already_linked` | That Google/GitHub account belongs to another Anobyt user. |\n     | `provider_already_linked` | This user already has a different Google/GitHub account connected. |\n     | `invalid_state` | Link expired or reused – start again. |\n     | `account_disabled` | Account disabled. |\n     | `provider_error`, `invalid_id_token`, `server_error` | \"Something went wrong, please try again.\" |\n3. Accounts are **never merged automatically** by email.\n\n## Backend settings the frontend depends on\n- `CORS_ALLOWED_ORIGINS` contains `https://anobyt.in`, `https://www.anobyt.in` and `http://localhost:3000` – tell the backend team if the frontend runs anywhere else.\n- `OAUTH_FRONTEND_REDIRECT_URL` must be the frontend callback page.\n\n## Using this collection\n1. Set the `email` variable (Variables tab) and Save.\n2. Run requests top-to-bottom inside a folder. Paste the emailed code into `otp`.\n3. accessToken / refreshToken / resetToken are captured automatically after each response.\n4. Each request has saved **Examples** (top right \"Examples\" dropdown) for success and every error.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080",
+      "description": "Backend base URL"
+    },
+    {
+      "key": "name",
+      "value": "Test User"
+    },
+    {
+      "key": "email",
+      "value": "you@example.com",
+      "description": "Set to a real inbox you can read"
+    },
+    {
+      "key": "password",
+      "value": "Str0ng!Passw0rd"
+    },
+    {
+      "key": "newPassword",
+      "value": "N3w!Passw0rd99"
+    },
+    {
+      "key": "otp",
+      "value": "",
+      "description": "Paste the 6-digit code from the email"
+    },
+    {
+      "key": "oauthCode",
+      "value": "",
+      "description": "Paste ?code= from the OAuth callback URL"
+    },
+    {
+      "key": "accessToken",
+      "value": "",
+      "description": "Auto-filled"
+    },
+    {
+      "key": "refreshToken",
+      "value": "",
+      "description": "Auto-filled"
+    },
+    {
+      "key": "resetToken",
+      "value": "",
+      "description": "Auto-filled"
+    }
+  ],
+  "event": [
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "// Capture tokens from any response so the next requests work automatically.",
+          "try {",
+          "  const b = pm.response.json();",
+          "  if (b.accessToken) pm.collectionVariables.set('accessToken', b.accessToken);",
+          "  if (b.refreshToken) pm.collectionVariables.set('refreshToken', b.refreshToken);",
+          "  if (b.resetToken) pm.collectionVariables.set('resetToken', b.resetToken);",
+          "} catch (e) {}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Signup & Login – Email + Password",
+      "description": "Signup creates the account only after the emailed OTP is verified.",
+      "item": [
+        {
+          "name": "Signup (sends OTP)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/signup",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "signup"
+              ]
+            },
+            "description": "**Sign-up form submit.** Validates the input and emails a 6-digit code. No account exists yet – next screen asks for the code.\n\n| Field | Rules |\n|---|---|\n| name | required, max 100 |\n| email | valid email |\n| password | 8–128, upper + lower + digit + special |\n| confirmPassword | must equal password |",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"confirmPassword\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "202 – code sent",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup"
+                  ]
+                },
+                "description": "**Sign-up form submit.** Validates the input and emails a 6-digit code. No account exists yet – next screen asks for the code.\n\n| Field | Rules |\n|---|---|\n| name | required, max 100 |\n| email | valid email |\n| password | 8–128, upper + lower + digit + special |\n| confirmPassword | must equal password |",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"confirmPassword\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"Verification code sent to your email\"\n}"
+            },
+            {
+              "name": "400 – validation failed",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup"
+                  ]
+                },
+                "description": "**Sign-up form submit.** Validates the input and emails a 6-digit code. No account exists yet – next screen asks for the code.\n\n| Field | Rules |\n|---|---|\n| name | required, max 100 |\n| email | valid email |\n| password | 8–128, upper + lower + digit + special |\n| confirmPassword | must equal password |",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"confirmPassword\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"VALIDATION_FAILED\",\n  \"message\": \"Request validation failed\",\n  \"path\": \"/api/v1/auth/signup\",\n  \"fieldErrors\": {\n    \"email\": \"A valid email address is required\",\n    \"password\": \"Password must be 8-128 characters and include upper-case, lower-case, digit and special character\",\n    \"passwordConfirmed\": \"Passwords do not match\"\n  }\n}"
+            },
+            {
+              "name": "409 – email already registered",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup"
+                  ]
+                },
+                "description": "**Sign-up form submit.** Validates the input and emails a 6-digit code. No account exists yet – next screen asks for the code.\n\n| Field | Rules |\n|---|---|\n| name | required, max 100 |\n| email | valid email |\n| password | 8–128, upper + lower + digit + special |\n| confirmPassword | must equal password |",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"confirmPassword\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 409,\n  \"error\": \"EMAIL_ALREADY_REGISTERED\",\n  \"message\": \"An account with this email already exists\",\n  \"path\": \"/api/v1/auth/signup\"\n}"
+            },
+            {
+              "name": "429 – resend cooldown",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup"
+                  ]
+                },
+                "description": "**Sign-up form submit.** Validates the input and emails a 6-digit code. No account exists yet – next screen asks for the code.\n\n| Field | Rules |\n|---|---|\n| name | required, max 100 |\n| email | valid email |\n| password | 8–128, upper + lower + digit + special |\n| confirmPassword | must equal password |",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"{{name}}\",\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\",\n  \"confirmPassword\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Too Many Requests",
+              "code": 429,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 429,\n  \"error\": \"OTP_COOLDOWN\",\n  \"message\": \"Please wait 60 seconds before requesting another code\",\n  \"path\": \"/api/v1/auth/signup\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Resend signup OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/signup/resend-otp",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "signup",
+                "resend-otp"
+              ]
+            },
+            "description": "**\"Resend code\" on the signup OTP screen.** Allowed once every 60 s. Previous code stops working.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "202 – code sent",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/resend-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "resend-otp"
+                  ]
+                },
+                "description": "**\"Resend code\" on the signup OTP screen.** Allowed once every 60 s. Previous code stops working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"Verification code sent to your email\"\n}"
+            },
+            {
+              "name": "400 – no pending signup",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/resend-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "resend-otp"
+                  ]
+                },
+                "description": "**\"Resend code\" on the signup OTP screen.** Allowed once every 60 s. Previous code stops working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"SIGNUP_NOT_FOUND\",\n  \"message\": \"No pending signup for this email. Please sign up again\",\n  \"path\": \"/api/v1/auth/signup/resend-otp\"\n}"
+            },
+            {
+              "name": "400 – signup expired (30 min)",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/resend-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "resend-otp"
+                  ]
+                },
+                "description": "**\"Resend code\" on the signup OTP screen.** Allowed once every 60 s. Previous code stops working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"SIGNUP_EXPIRED\",\n  \"message\": \"Your signup has expired. Please sign up again\",\n  \"path\": \"/api/v1/auth/signup/resend-otp\"\n}"
+            },
+            {
+              "name": "429 – resend cooldown",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/resend-otp",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "resend-otp"
+                  ]
+                },
+                "description": "**\"Resend code\" on the signup OTP screen.** Allowed once every 60 s. Previous code stops working.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Too Many Requests",
+              "code": 429,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 429,\n  \"error\": \"OTP_COOLDOWN\",\n  \"message\": \"Please wait 60 seconds before requesting another code\",\n  \"path\": \"/api/v1/auth/signup/resend-otp\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Verify signup OTP (creates account + logs in)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "signup",
+                "verify"
+              ]
+            },
+            "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "201 – account created, logged in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accessToken\": \"eyJraWQiOiJtdHMtMjAyNjEyMTEiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI2ZjFjMmE5ZS4uLiJ9.c2lnbmF0dXJl\",\n  \"tokenType\": \"Bearer\",\n  \"expiresIn\": 899,\n  \"refreshToken\": \"q3Xv9mJ2b8Kc1Lr0tW5yZ7aP4sD6fG8hJ0kL2nM4pQ\",\n  \"refreshExpiresIn\": 2592000,\n  \"user\": {\n    \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n    \"name\": \"Test User\",\n    \"email\": \"you@example.com\",\n    \"emailVerified\": true,\n    \"roles\": [\n      \"USER\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "400 – wrong code",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"INVALID_OTP\",\n  \"message\": \"The code is invalid or has expired\",\n  \"path\": \"/api/v1/auth/signup/verify\"\n}"
+            },
+            {
+              "name": "400 – code expired",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_EXPIRED\",\n  \"message\": \"The code has expired. Please request a new one\",\n  \"path\": \"/api/v1/auth/signup/verify\"\n}"
+            },
+            {
+              "name": "400 – too many attempts",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_ATTEMPTS_EXCEEDED\",\n  \"message\": \"Too many incorrect attempts. Please request a new code\",\n  \"path\": \"/api/v1/auth/signup/verify\"\n}"
+            },
+            {
+              "name": "400 – signup expired",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"SIGNUP_EXPIRED\",\n  \"message\": \"Your signup has expired. Please sign up again\",\n  \"path\": \"/api/v1/auth/signup/verify\"\n}"
+            },
+            {
+              "name": "409 – email already registered",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/signup/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "signup",
+                    "verify"
+                  ]
+                },
+                "description": "**Signup OTP screen submit.** Creates the verified account and returns tokens – the user is logged in immediately.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Conflict",
+              "code": 409,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 409,\n  \"error\": \"EMAIL_ALREADY_REGISTERED\",\n  \"message\": \"An account with this email already exists\",\n  \"path\": \"/api/v1/auth/signup/verify\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Login with password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login/password",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login",
+                "password"
+              ]
+            },
+            "description": "**Login → \"Continue with password\".** Same error for unknown email, wrong password, or an account with no password (Google/GitHub-only users – suggest \"Login with email OTP\" or \"Forgot password\" to set one).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – logged in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "password"
+                  ]
+                },
+                "description": "**Login → \"Continue with password\".** Same error for unknown email, wrong password, or an account with no password (Google/GitHub-only users – suggest \"Login with email OTP\" or \"Forgot password\" to set one).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accessToken\": \"eyJraWQiOiJtdHMtMjAyNjEyMTEiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI2ZjFjMmE5ZS4uLiJ9.c2lnbmF0dXJl\",\n  \"tokenType\": \"Bearer\",\n  \"expiresIn\": 899,\n  \"refreshToken\": \"q3Xv9mJ2b8Kc1Lr0tW5yZ7aP4sD6fG8hJ0kL2nM4pQ\",\n  \"refreshExpiresIn\": 2592000,\n  \"user\": {\n    \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n    \"name\": \"Test User\",\n    \"email\": \"you@example.com\",\n    \"emailVerified\": true,\n    \"roles\": [\n      \"USER\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "401 – invalid credentials",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "password"
+                  ]
+                },
+                "description": "**Login → \"Continue with password\".** Same error for unknown email, wrong password, or an account with no password (Google/GitHub-only users – suggest \"Login with email OTP\" or \"Forgot password\" to set one).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"INVALID_CREDENTIALS\",\n  \"message\": \"Invalid email or password\",\n  \"path\": \"/api/v1/auth/login/password\"\n}"
+            },
+            {
+              "name": "403 – account disabled",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/password",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "password"
+                  ]
+                },
+                "description": "**Login → \"Continue with password\".** Same error for unknown email, wrong password, or an account with no password (Google/GitHub-only users – suggest \"Login with email OTP\" or \"Forgot password\" to set one).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"password\": \"{{password}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 403,\n  \"error\": \"ACCOUNT_DISABLED\",\n  \"message\": \"This account is disabled\",\n  \"path\": \"/api/v1/auth/login/password\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Login – Email OTP",
+      "description": "Passwordless login. Works for any verified account, including Google/GitHub users without a password.",
+      "item": [
+        {
+          "name": "Request login OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login/otp/request",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login",
+                "otp",
+                "request"
+              ]
+            },
+            "description": "**Login → \"Login with email OTP\".** Always 202 (even for unknown emails). Also use for \"Resend code\" (silently ignored within the 60 s cooldown).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "202 – accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/request",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "request"
+                  ]
+                },
+                "description": "**Login → \"Login with email OTP\".** Always 202 (even for unknown emails). Also use for \"Resend code\" (silently ignored within the 60 s cooldown).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"If an account exists for this email, a code has been sent\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Verify login OTP",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "login",
+                "otp",
+                "verify"
+              ]
+            },
+            "description": "**Login OTP screen submit.**",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – logged in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "verify"
+                  ]
+                },
+                "description": "**Login OTP screen submit.**",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accessToken\": \"eyJraWQiOiJtdHMtMjAyNjEyMTEiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI2ZjFjMmE5ZS4uLiJ9.c2lnbmF0dXJl\",\n  \"tokenType\": \"Bearer\",\n  \"expiresIn\": 899,\n  \"refreshToken\": \"q3Xv9mJ2b8Kc1Lr0tW5yZ7aP4sD6fG8hJ0kL2nM4pQ\",\n  \"refreshExpiresIn\": 2592000,\n  \"user\": {\n    \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n    \"name\": \"Test User\",\n    \"email\": \"you@example.com\",\n    \"emailVerified\": true,\n    \"roles\": [\n      \"USER\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "400 – wrong code",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "verify"
+                  ]
+                },
+                "description": "**Login OTP screen submit.**",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"INVALID_OTP\",\n  \"message\": \"The code is invalid or has expired\",\n  \"path\": \"/api/v1/auth/login/otp/verify\"\n}"
+            },
+            {
+              "name": "400 – code expired",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "verify"
+                  ]
+                },
+                "description": "**Login OTP screen submit.**",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_EXPIRED\",\n  \"message\": \"The code has expired. Please request a new one\",\n  \"path\": \"/api/v1/auth/login/otp/verify\"\n}"
+            },
+            {
+              "name": "400 – too many attempts",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "verify"
+                  ]
+                },
+                "description": "**Login OTP screen submit.**",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_ATTEMPTS_EXCEEDED\",\n  \"message\": \"Too many incorrect attempts. Please request a new code\",\n  \"path\": \"/api/v1/auth/login/otp/verify\"\n}"
+            },
+            {
+              "name": "403 – account disabled",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/login/otp/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "login",
+                    "otp",
+                    "verify"
+                  ]
+                },
+                "description": "**Login OTP screen submit.**",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 403,\n  \"error\": \"ACCOUNT_DISABLED\",\n  \"message\": \"This account is disabled\",\n  \"path\": \"/api/v1/auth/login/otp/verify\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Forgot / Set Password",
+      "description": "Three steps: email → OTP → new password. Also how Google/GitHub users add a password.",
+      "item": [
+        {
+          "name": "Forgot password (sends OTP)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/password/forgot",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "password",
+                "forgot"
+              ]
+            },
+            "description": "**Forgot password – step 1.** Always 202.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "202 – accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/forgot",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "forgot"
+                  ]
+                },
+                "description": "**Forgot password – step 1.** Always 202.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Accepted",
+              "code": 202,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"If an account exists for this email, a code has been sent\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Verify reset OTP (returns resetToken)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/password/forgot/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "password",
+                "forgot",
+                "verify"
+              ]
+            },
+            "description": "**Forgot password – step 2.** Keep `resetToken` in memory for step 3 (valid 10 min, single use). Then show New password + Confirm password.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – code accepted",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/forgot/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "forgot",
+                    "verify"
+                  ]
+                },
+                "description": "**Forgot password – step 2.** Keep `resetToken` in memory for step 3 (valid 10 min, single use). Then show New password + Confirm password.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"resetToken\": \"Zk3nW8qR1tY6uI0oP2aS4dF7gH9jK1lZ3xC5vB7nM9q\",\n  \"expiresIn\": 600\n}"
+            },
+            {
+              "name": "400 – wrong code",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/forgot/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "forgot",
+                    "verify"
+                  ]
+                },
+                "description": "**Forgot password – step 2.** Keep `resetToken` in memory for step 3 (valid 10 min, single use). Then show New password + Confirm password.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"INVALID_OTP\",\n  \"message\": \"The code is invalid or has expired\",\n  \"path\": \"/api/v1/auth/password/forgot/verify\"\n}"
+            },
+            {
+              "name": "400 – code expired",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/forgot/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "forgot",
+                    "verify"
+                  ]
+                },
+                "description": "**Forgot password – step 2.** Keep `resetToken` in memory for step 3 (valid 10 min, single use). Then show New password + Confirm password.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_EXPIRED\",\n  \"message\": \"The code has expired. Please request a new one\",\n  \"path\": \"/api/v1/auth/password/forgot/verify\"\n}"
+            },
+            {
+              "name": "400 – too many attempts",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/forgot/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "forgot",
+                    "verify"
+                  ]
+                },
+                "description": "**Forgot password – step 2.** Keep `resetToken` in memory for step 3 (valid 10 min, single use). Then show New password + Confirm password.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"email\": \"{{email}}\",\n  \"otp\": \"{{otp}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"OTP_ATTEMPTS_EXCEEDED\",\n  \"message\": \"Too many incorrect attempts. Please request a new code\",\n  \"path\": \"/api/v1/auth/password/forgot/verify\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Reset password",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/password/reset",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "password",
+                "reset"
+              ]
+            },
+            "description": "**Forgot password – step 3.** On success all sessions are logged out (old refresh tokens stop working) and a \"password changed\" email is sent. Redirect to login.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – password updated",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/reset",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "reset"
+                  ]
+                },
+                "description": "**Forgot password – step 3.** On success all sessions are logged out (old refresh tokens stop working) and a \"password changed\" email is sent. Redirect to login.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"message\": \"Password updated. Please sign in again\"\n}"
+            },
+            {
+              "name": "400 – reset token invalid/expired",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/reset",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "reset"
+                  ]
+                },
+                "description": "**Forgot password – step 3.** On success all sessions are logged out (old refresh tokens stop working) and a \"password changed\" email is sent. Redirect to login.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"INVALID_RESET_TOKEN\",\n  \"message\": \"The reset link is invalid or has expired\",\n  \"path\": \"/api/v1/auth/password/reset\"\n}"
+            },
+            {
+              "name": "400 – validation failed",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/password/reset",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "password",
+                    "reset"
+                  ]
+                },
+                "description": "**Forgot password – step 3.** On success all sessions are logged out (old refresh tokens stop working) and a \"password changed\" email is sent. Redirect to login.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"resetToken\": \"{{resetToken}}\",\n  \"newPassword\": \"{{newPassword}}\",\n  \"confirmPassword\": \"{{newPassword}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 400,\n  \"error\": \"VALIDATION_FAILED\",\n  \"message\": \"Request validation failed\",\n  \"path\": \"/api/v1/auth/password/reset\",\n  \"fieldErrors\": {\n    \"newPassword\": \"Password must be 8-128 characters and include upper-case, lower-case, digit and special character\"\n  }\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3-4. Google / GitHub",
+      "description": "Authorize requests are BROWSER redirects – in the app use a link / window.location, not fetch. In Postman they only show the 302.",
+      "item": [
+        {
+          "name": "Google – start login (browser redirect)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/authorize",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "oauth2",
+                "google",
+                "authorize"
+              ]
+            },
+            "description": "**\"Continue with Google\" button.** `window.location.href = baseUrl + \"/api/v1/auth/oauth2/google/authorize\"`. The backend redirects to Google, then back to the frontend callback page with `?code=` or `?error=` (see collection overview)."
+          },
+          "response": [
+            {
+              "name": "302 – redirect to Google",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/authorize",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "google",
+                    "authorize"
+                  ]
+                },
+                "description": "**\"Continue with Google\" button.** `window.location.href = baseUrl + \"/api/v1/auth/oauth2/google/authorize\"`. The backend redirects to Google, then back to the frontend callback page with `?code=` or `?error=` (see collection overview)."
+              },
+              "status": "Found",
+              "code": 302,
+              "_postman_previewlanguage": "text",
+              "header": [
+                {
+                  "key": "Location",
+                  "value": "https://accounts.google.com/o/oauth2/v2/auth?client_id=...&redirect_uri=...&state=..."
+                }
+              ],
+              "body": ""
+            },
+            {
+              "name": "503 – not configured",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/authorize",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "google",
+                    "authorize"
+                  ]
+                },
+                "description": "**\"Continue with Google\" button.** `window.location.href = baseUrl + \"/api/v1/auth/oauth2/google/authorize\"`. The backend redirects to Google, then back to the frontend callback page with `?code=` or `?error=` (see collection overview)."
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 503,\n  \"error\": \"PROVIDER_NOT_CONFIGURED\",\n  \"message\": \"google sign-in is not configured\",\n  \"path\": \"/api/v1/auth/oauth2/google/authorize\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "GitHub – start login (browser redirect)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/oauth2/github/authorize",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "oauth2",
+                "github",
+                "authorize"
+              ]
+            },
+            "description": "**\"Continue with GitHub\" button.** Same as Google."
+          },
+          "response": [
+            {
+              "name": "302 – redirect to GitHub",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/github/authorize",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "github",
+                    "authorize"
+                  ]
+                },
+                "description": "**\"Continue with GitHub\" button.** Same as Google."
+              },
+              "status": "Found",
+              "code": 302,
+              "_postman_previewlanguage": "text",
+              "header": [
+                {
+                  "key": "Location",
+                  "value": "https://github.com/login/oauth/authorize?client_id=...&redirect_uri=...&state=..."
+                }
+              ],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "name": "Exchange login code for tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/oauth2/exchange",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "oauth2",
+                "exchange"
+              ]
+            },
+            "description": "**Frontend callback page.** Read `code` from the URL query and POST it here right away (valid 2 min, single use). Then remove it from the address bar (`history.replaceState`).\n\nCallback page logic:\n```js\nconst p = new URLSearchParams(location.search);\nif (p.get('code'))        exchange(p.get('code'));        // -> tokens\nelse if (p.get('status') === 'linked') showLinked(p.get('provider'));\nelse if (p.get('error'))  showError(p.get('error'));      // see table in collection overview\n```",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"code\": \"{{oauthCode}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – logged in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/exchange",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "exchange"
+                  ]
+                },
+                "description": "**Frontend callback page.** Read `code` from the URL query and POST it here right away (valid 2 min, single use). Then remove it from the address bar (`history.replaceState`).\n\nCallback page logic:\n```js\nconst p = new URLSearchParams(location.search);\nif (p.get('code'))        exchange(p.get('code'));        // -> tokens\nelse if (p.get('status') === 'linked') showLinked(p.get('provider'));\nelse if (p.get('error'))  showError(p.get('error'));      // see table in collection overview\n```",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"{{oauthCode}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accessToken\": \"eyJraWQiOiJtdHMtMjAyNjEyMTEiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI2ZjFjMmE5ZS4uLiJ9.c2lnbmF0dXJl\",\n  \"tokenType\": \"Bearer\",\n  \"expiresIn\": 899,\n  \"refreshToken\": \"q3Xv9mJ2b8Kc1Lr0tW5yZ7aP4sD6fG8hJ0kL2nM4pQ\",\n  \"refreshExpiresIn\": 2592000,\n  \"user\": {\n    \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n    \"name\": \"Test User\",\n    \"email\": \"you@example.com\",\n    \"emailVerified\": true,\n    \"roles\": [\n      \"USER\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "401 – code invalid/expired/used",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/exchange",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "exchange"
+                  ]
+                },
+                "description": "**Frontend callback page.** Read `code` from the URL query and POST it here right away (valid 2 min, single use). Then remove it from the address bar (`history.replaceState`).\n\nCallback page logic:\n```js\nconst p = new URLSearchParams(location.search);\nif (p.get('code'))        exchange(p.get('code'));        // -> tokens\nelse if (p.get('status') === 'linked') showLinked(p.get('provider'));\nelse if (p.get('error'))  showError(p.get('error'));      // see table in collection overview\n```",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"code\": \"{{oauthCode}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"INVALID_LOGIN_CODE\",\n  \"message\": \"Login code is invalid or has expired\",\n  \"path\": \"/api/v1/auth/oauth2/exchange\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Link Google to current account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "description": "Access token. \"Bearer <token>\" is also accepted."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "oauth2",
+                "google",
+                "link"
+              ]
+            },
+            "description": "**Settings → \"Connect Google\"** (user must be logged in). Returns `authorizationUrl`; navigate the browser to it. Ends on the callback page with `?status=linked&provider=google` or `?error=...`. This is also how a user resolves `account_exists_link_required`."
+          },
+          "response": [
+            {
+              "name": "200 – go to authorizationUrl",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/link",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "google",
+                    "link"
+                  ]
+                },
+                "description": "**Settings → \"Connect Google\"** (user must be logged in). Returns `authorizationUrl`; navigate the browser to it. Ends on the callback page with `?status=linked&provider=google` or `?error=...`. This is also how a user resolves `account_exists_link_required`."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"authorizationUrl\": \"https://accounts.google.com/o/oauth2/v2/auth?client_id=...&state=...\"\n}"
+            },
+            {
+              "name": "401 – not logged in",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/google/link",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "google",
+                    "link"
+                  ]
+                },
+                "description": "**Settings → \"Connect Google\"** (user must be logged in). Returns `authorizationUrl`; navigate the browser to it. Ends on the callback page with `?status=linked&provider=google` or `?error=...`. This is also how a user resolves `account_exists_link_required`."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"UNAUTHORIZED\",\n  \"message\": \"A valid access token is required in the Authorization header\",\n  \"path\": \"/api/v1/auth/oauth2/google/link\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Link GitHub to current account",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "description": "Access token. \"Bearer <token>\" is also accepted."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/oauth2/github/link",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "oauth2",
+                "github",
+                "link"
+              ]
+            },
+            "description": "**Settings → \"Connect GitHub\".** Same as Google."
+          },
+          "response": [
+            {
+              "name": "200 – go to authorizationUrl",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/oauth2/github/link",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "oauth2",
+                    "github",
+                    "link"
+                  ]
+                },
+                "description": "**Settings → \"Connect GitHub\".** Same as Google."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"authorizationUrl\": \"https://github.com/login/oauth/authorize?client_id=...&state=...\"\n}"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Session, Profile & Token Verification",
+      "item": [
+        {
+          "name": "Me (profile)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "description": "Access token. \"Bearer <token>\" is also accepted."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/users/me",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "me"
+              ]
+            },
+            "description": "**Profile / settings page.** `hasPassword: false` → show \"Set password\" (use the Forgot password flow). `linkedProviders` → show Connect / Connected for Google & GitHub."
+          },
+          "response": [
+            {
+              "name": "200 – profile",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/users/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me"
+                  ]
+                },
+                "description": "**Profile / settings page.** `hasPassword: false` → show \"Set password\" (use the Forgot password flow). `linkedProviders` → show Connect / Connected for Google & GitHub."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n  \"name\": \"Test User\",\n  \"email\": \"you@example.com\",\n  \"emailVerified\": true,\n  \"hasPassword\": true,\n  \"status\": \"ACTIVE\",\n  \"roles\": [\n    \"USER\"\n  ],\n  \"linkedProviders\": [\n    {\n      \"provider\": \"google\",\n      \"email\": \"you@gmail.com\",\n      \"linkedAt\": \"2026-12-12T09:00:00Z\"\n    }\n  ],\n  \"createdAt\": \"2026-12-11T18:30:00Z\"\n}"
+            },
+            {
+              "name": "401 – token missing/expired",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/users/me",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "users",
+                    "me"
+                  ]
+                },
+                "description": "**Profile / settings page.** `hasPassword: false` → show \"Set password\" (use the Forgot password flow). `linkedProviders` → show Connect / Connected for Google & GitHub."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"UNAUTHORIZED\",\n  \"message\": \"A valid access token is required in the Authorization header\",\n  \"path\": \"/api/v1/users/me\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Refresh tokens",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/token/refresh",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "token",
+                "refresh"
+              ]
+            },
+            "description": "**Call when any API returns 401.** Replace BOTH stored tokens with the response. If this returns 401 → logout locally and show login. Avoid firing several refreshes in parallel (queue requests while one refresh is in flight).",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "200 – new token pair",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/token/refresh",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "token",
+                    "refresh"
+                  ]
+                },
+                "description": "**Call when any API returns 401.** Replace BOTH stored tokens with the response. If this returns 401 → logout locally and show login. Avoid firing several refreshes in parallel (queue requests while one refresh is in flight).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"accessToken\": \"eyJraWQiOiJtdHMtMjAyNjEyMTEiLCJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.eyJzdWIiOiI2ZjFjMmE5ZS4uLiJ9.c2lnbmF0dXJl\",\n  \"tokenType\": \"Bearer\",\n  \"expiresIn\": 899,\n  \"refreshToken\": \"q3Xv9mJ2b8Kc1Lr0tW5yZ7aP4sD6fG8hJ0kL2nM4pQ\",\n  \"refreshExpiresIn\": 2592000,\n  \"user\": {\n    \"id\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n    \"name\": \"Test User\",\n    \"email\": \"you@example.com\",\n    \"emailVerified\": true,\n    \"roles\": [\n      \"USER\"\n    ]\n  }\n}"
+            },
+            {
+              "name": "401 – refresh token invalid/expired/revoked",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/token/refresh",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "token",
+                    "refresh"
+                  ]
+                },
+                "description": "**Call when any API returns 401.** Replace BOTH stored tokens with the response. If this returns 401 → logout locally and show login. Avoid firing several refreshes in parallel (queue requests while one refresh is in flight).",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"INVALID_REFRESH_TOKEN\",\n  \"message\": \"Refresh token is invalid, expired or revoked\",\n  \"path\": \"/api/v1/auth/token/refresh\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Logout (this device)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout"
+              ]
+            },
+            "description": "**Logout button.** Then delete both tokens on the client. Always 204.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": [
+            {
+              "name": "204 – logged out",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/logout",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "logout"
+                  ]
+                },
+                "description": "**Logout button.** Then delete both tokens on the client. Always 204.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"refreshToken\": \"{{refreshToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "name": "Logout all devices",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "description": "Access token. \"Bearer <token>\" is also accepted."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/logout-all",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "logout-all"
+              ]
+            },
+            "description": "**Settings → \"Log out everywhere\".** Revokes every refresh token of the user. Access tokens already issued expire within 15 min."
+          },
+          "response": [
+            {
+              "name": "204 – all sessions revoked",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/logout-all",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "logout-all"
+                  ]
+                },
+                "description": "**Settings → \"Log out everywhere\".** Revokes every refresh token of the user. Access tokens already issued expire within 15 min."
+              },
+              "status": "No Content",
+              "code": 204,
+              "_postman_previewlanguage": "text",
+              "header": [],
+              "body": ""
+            }
+          ]
+        },
+        {
+          "name": "Verify token (used by backend services)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "{{accessToken}}",
+                "description": "Access token. \"Bearer <token>\" is also accepted."
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify"
+              ]
+            },
+            "description": "**For other Anobyt backend services, not the frontend.** Send the user's token; 200 = valid (use `userId` / `roles`), 401 = reject the request."
+          },
+          "response": [
+            {
+              "name": "200 – valid",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "verify"
+                  ]
+                },
+                "description": "**For other Anobyt backend services, not the frontend.** Send the user's token; 200 = valid (use `userId` / `roles`), 401 = reject the request."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"active\": true,\n  \"userId\": \"6f1c2a9e-3b7d-4e7a-9c1f-2d8b5a0e4c11\",\n  \"email\": \"you@example.com\",\n  \"name\": \"Test User\",\n  \"roles\": [\n    \"USER\"\n  ],\n  \"issuedAt\": \"2026-12-12T10:00:00Z\",\n  \"expiresAt\": \"2026-12-12T10:15:00Z\"\n}"
+            },
+            {
+              "name": "401 – invalid",
+              "originalRequest": {
+                "method": "GET",
+                "header": [
+                  {
+                    "key": "Authorization",
+                    "value": "{{accessToken}}",
+                    "description": "Access token. \"Bearer <token>\" is also accepted."
+                  }
+                ],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "verify"
+                  ]
+                },
+                "description": "**For other Anobyt backend services, not the frontend.** Send the user's token; 200 = valid (use `userId` / `roles`), 401 = reject the request."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"UNAUTHORIZED\",\n  \"message\": \"A valid access token is required in the Authorization header\",\n  \"path\": \"/api/v1/auth/verify\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "Verify WITHOUT token (expect 401)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/api/v1/auth/verify",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "auth",
+                "verify"
+              ]
+            },
+            "description": "Demonstrates the 401 returned when no token is sent."
+          },
+          "response": [
+            {
+              "name": "401 – no token",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/api/v1/auth/verify",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "api",
+                    "v1",
+                    "auth",
+                    "verify"
+                  ]
+                },
+                "description": "Demonstrates the 401 returned when no token is sent."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"timestamp\": \"2026-12-12T10:15:30.123Z\",\n  \"status\": 401,\n  \"error\": \"UNAUTHORIZED\",\n  \"message\": \"A valid access token is required in the Authorization header\",\n  \"path\": \"/api/v1/auth/verify\"\n}"
+            }
+          ]
+        },
+        {
+          "name": "JWKS public keys",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/.well-known/jwks.json",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                ".well-known",
+                "jwks.json"
+              ]
+            },
+            "description": "Public keys for services that verify access tokens locally (RS256)."
+          },
+          "response": []
+        },
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/actuator/health",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "actuator",
+                "health"
+              ]
+            },
+            "description": "Liveness check."
+          },
+          "response": [
+            {
+              "name": "200 – up",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": {
+                  "raw": "{{baseUrl}}/actuator/health",
+                  "host": [
+                    "{{baseUrl}}"
+                  ],
+                  "path": [
+                    "actuator",
+                    "health"
+                  ]
+                },
+                "description": "Liveness check."
+              },
+              "status": "OK",
+              "code": 200,
+              "_postman_previewlanguage": "json",
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "body": "{\n  \"status\": \"UP\"\n}"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

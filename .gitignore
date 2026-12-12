@@ -52,3 +52,10 @@ target/
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Maven wrapper download
+.mvn/wrapper/maven-wrapper.jar
+
+# Generated keys
+jwt-private.pem
+*.der

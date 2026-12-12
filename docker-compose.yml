@@ -1,0 +1,8 @@
+# Optional local helper: Mailpit catches outgoing email (UI at http://localhost:8025).
+# Use with MAIL_MODE=smtp MAIL_HOST=localhost MAIL_PORT=1025 MAIL_SMTP_AUTH=false MAIL_STARTTLS=false
+services:
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - "1025:1025"
+      - "8025:8025"

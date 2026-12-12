@@ -1,0 +1,24 @@
+# Production: runs on the Hostinger VPS next to dataservice and compiler.
+# Caddy (in ~/Anobyt-dataservice) terminates HTTPS for auth.anobyt.in and proxies to auth-service:8080
+# over the shared Docker network, so no port is published on the host.
+#
+#   cd ~/machine-token-service && git pull
+#   docker compose -f deploy/docker-compose.prod.yml up -d --build
+services:
+  auth-service:
+    build: ..
+    image: anobyt/machine-token-service:latest
+    container_name: auth-service
+    env_file: ../.env
+    environment:
+      PORT: "8080"
+      JAVA_OPTS: "-XX:MaxRAMPercentage=70"
+    mem_limit: 768m
+    restart: unless-stopped
+    networks:
+      - anobyt
+
+networks:
+  anobyt:
+    external: true
+    name: anobyt-dataservice_default

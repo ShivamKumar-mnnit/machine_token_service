@@ -1,0 +1,13 @@
+# Appended to ~/Anobyt-dataservice/deploy/Caddyfile on the VPS.
+# Caddy gets/renews the HTTPS certificate for auth.anobyt.in automatically.
+auth.anobyt.in {
+	encode gzip
+	reverse_proxy auth-service:8080
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+}

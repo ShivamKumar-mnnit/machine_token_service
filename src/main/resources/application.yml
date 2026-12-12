@@ -1,0 +1,89 @@
+# No secrets live in this file. Every secret comes from environment variables
+# (Render "Environment" tab in deployed environments, a git-ignored .env file locally).
+
+server:
+  port: ${PORT:8080}
+  # Render (and most PaaS) terminate TLS at a proxy; trust X-Forwarded-* headers.
+  forward-headers-strategy: framework
+  error:
+    include-message: never
+
+spring:
+  application:
+    name: machine-token-service
+  config:
+    # Local development: values in ./.env are loaded if the file exists. Real env vars take precedence.
+    import: optional:file:.env[.properties]
+  data:
+    mongodb:
+      # MongoDB Atlas connection string (mongodb+srv://user:password@cluster/). Required.
+      uri: ${MONGODB_URI:}
+      database: ${MONGODB_DATABASE:anobyt_token_service}
+      # Creates the unique and TTL (auto-expiry) indexes declared on the documents at startup.
+      auto-index-creation: true
+      uuid-representation: standard
+  mail:
+    host: ${MAIL_HOST:}
+    port: ${MAIL_PORT:587}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    properties:
+      mail.smtp.auth: ${MAIL_SMTP_AUTH:true}
+      mail.smtp.starttls.enable: ${MAIL_STARTTLS:true}
+      mail.smtp.starttls.required: ${MAIL_STARTTLS:true}
+      mail.smtp.ssl.enable: ${MAIL_SSL:false}
+      mail.smtp.connectiontimeout: 10000
+      mail.smtp.timeout: 10000
+      mail.smtp.writetimeout: 10000
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  health:
+    mail:
+      enabled: false
+
+app:
+  # Value of the "iss" claim. Use the public base URL of this service.
+  issuer: ${APP_ISSUER:http://localhost:8080}
+  jwt:
+    # PKCS#8 RSA private key in PEM format. If empty, an ephemeral key is generated
+    # at startup (DEV ONLY - every restart invalidates all issued tokens).
+    private-key: ${JWT_PRIVATE_KEY:}
+    key-id: ${JWT_KEY_ID:}
+    audience: ${JWT_AUDIENCE:anobyt-services}
+    access-token-ttl: ${JWT_ACCESS_TOKEN_TTL:15m}
+    refresh-token-ttl: ${JWT_REFRESH_TOKEN_TTL:30d}
+  otp:
+    # Required, min 16 chars. Startup fails if missing.
+    secret: ${OTP_SECRET:}
+    ttl: 10m
+    max-attempts: 5
+    resend-cooldown: 60s
+  signup:
+    pending-ttl: 30m
+  password-reset:
+    token-ttl: 10m
+  oauth:
+    state-ttl: 10m
+    login-code-ttl: 2m
+    # Frontend page that receives ?code=... (login), ?status=linked (link) or ?error=...
+    frontend-redirect-url: ${OAUTH_FRONTEND_REDIRECT_URL:http://localhost:3000/auth/callback}
+    google:
+      client-id: ${GOOGLE_CLIENT_ID:}
+      client-secret: ${GOOGLE_CLIENT_SECRET:}
+      redirect-uri: ${GOOGLE_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth2/google/callback}
+    github:
+      client-id: ${GITHUB_CLIENT_ID:}
+      client-secret: ${GITHUB_CLIENT_SECRET:}
+      redirect-uri: ${GITHUB_REDIRECT_URI:http://localhost:8080/api/v1/auth/oauth2/github/callback}
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:3000}
+  mail:
+    # "smtp" sends real email; "log" only writes emails (including OTPs) to the log - DEV ONLY.
+    mode: ${MAIL_MODE:log}
+    # Automated no-reply sender for OTP and security notifications.
+    from: ${MAIL_FROM:anobyt@anobyt.in}
+    from-name: ${MAIL_FROM_NAME:Anobyt}
